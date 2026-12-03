@@ -71,12 +71,32 @@ namespace units
     struct translate;
 
 
+    // A difference of two temperatures that have an offset (Celsius, Fahrenheit, Rankine).
+    // It has the dimension and the scale of Unit, but it never converts to a unit with an offset.
+    template<typename Unit>
+    struct delta_unit;
+
+
     namespace detail
     {
         // True if a unit has an offset somewhere in its chain (Celsius, Fahrenheit, Rankine).
+        // Such a value is a point on a scale, not an amount, so it cannot be added or scaled.
         template<typename U> struct is_translated : std::false_type {};
         template<typename U, int N, int D> struct is_translated< translate<U,N,D> > : std::true_type {};
         template<typename U, int N, int D> struct is_translated< scale<U,N,D> > : is_translated<U> {};
+
+        // The unit of a difference of two points: the same scale, without the offset.
+        template<typename U> struct delta_of { typedef U type; };
+        template<typename U, int N, int D> struct delta_of< translate<U,N,D> > { typedef typename delta_of<U>::type type; };
+        template<typename U, int N, int D> struct delta_of< scale<U,N,D> > { typedef scale<typename delta_of<U>::type, N, D> type; };
+
+        template<typename U> struct is_delta : std::false_type {};
+        template<typename U> struct is_delta< delta_unit<U> > : std::true_type {};
+
+        // A point can be made from a plain value of the same dimension (an absolute temperature
+        // in K, say), but only with an explicit conversion, never by accident.
+        template<typename To, typename From>
+        inline constexpr bool point_from_amount = is_translated<To>::value && !is_translated<From>::value;
     }
 
 
@@ -117,9 +137,11 @@ namespace units
         }
 
         template<typename OtherValue, typename OtherUnits> requires detail::non_narrowing<OtherValue, Value>
-        CONSTEXPR_MEM value(const value<OtherValue, OtherUnits> & v) noexcept(noexcept(value_type{v.get()})):
+        CONSTEXPR_MEM explicit(detail::point_from_amount<Units, OtherUnits>) value(const value<OtherValue, OtherUnits> & v) noexcept(noexcept(value_type{v.get()})):
             m_rep{ detail::convert<OtherUnits, Units>::fn( v.get() ) }
         {
+            static_assert(!(detail::is_translated<Units>::value && detail::is_delta<OtherUnits>::value),
+                "A temperature difference cannot become a temperature. Add it to a temperature instead.");
         }
 
         constexpr const value_type & get() const noexcept
@@ -135,7 +157,7 @@ namespace units
             return m_rep;
         }
 
-        template<typename OtherValue, typename OtherUnits> requires detail::non_narrowing<OtherValue, Value>
+        template<typename OtherValue, typename OtherUnits> requires (detail::non_narrowing<OtherValue, Value> && !detail::point_from_amount<Units, OtherUnits>)
         CONSTEXPR_MEM value & operator=(const value<OtherValue, OtherUnits> & other) noexcept(noexcept(value_type{other.get()}))
         {
             m_rep = value(other).get();
@@ -145,27 +167,45 @@ namespace units
         template<typename OtherValue, typename OtherUnits> requires detail::non_narrowing<OtherValue, Value>
         constexpr value operator+(const value<OtherValue, OtherUnits> & other) const noexcept(noexcept(value_type{get()+other.get()}))
         {
-            return value( get() + value(other).get() );
+            if constexpr (detail::is_translated<Units>::value)
+            {
+                static_assert(!detail::is_translated<OtherUnits>::value,
+                    "Cannot add two temperatures. Add a difference (for example K) to a temperature.");
+                return value( get() + value<Value, typename detail::delta_of<Units>::type>(other).get() );   // point + difference
+            }
+            else
+                return value( get() + value(other).get() );
         }
 
         template<typename OtherValue, typename OtherUnits> requires detail::non_narrowing<OtherValue, Value>
         value &operator+=(const value<OtherValue, OtherUnits> & other) noexcept(noexcept(value_type{get()+other.get()}))
         {
-            m_rep += value(other).get();
+            *this = *this + other;
             return *this;
         }
 
         template<typename OtherValue, typename OtherUnits> requires detail::non_narrowing<OtherValue, Value>
         value &operator-=(const value<OtherValue, OtherUnits> & other) noexcept(noexcept(value_type{get()-other.get()}))
         {
-            m_rep -= value(other).get();
+            static_assert(!(detail::is_translated<Units>::value && detail::is_translated<OtherUnits>::value),
+                "A temperature minus a temperature is a difference, not a temperature. Use a - b, not a -= b.");
+            if constexpr (detail::is_translated<Units>::value)
+                m_rep -= value<Value, typename detail::delta_of<Units>::type>(other).get();               // point - difference
+            else
+                m_rep -= value(other).get();
             return *this;
         }
 
         template<typename OtherValue, typename OtherUnits> requires detail::non_narrowing<OtherValue, Value>
-        constexpr value operator-(const value<OtherValue, OtherUnits> & other) const noexcept(noexcept(value_type{get()-other.get()}))
+        constexpr auto operator-(const value<OtherValue, OtherUnits> & other) const noexcept(noexcept(value_type{get()-other.get()}))
         {
-            return value( get() - value(other).get() );
+            typedef typename detail::delta_of<Units>::type delta;
+            if constexpr (detail::is_translated<Units>::value && detail::is_translated<OtherUnits>::value)
+                return value<Value, delta_unit<delta> >( get() - value(other).get() );                    // point - point
+            else if constexpr (detail::is_translated<Units>::value)
+                return value( get() - value<Value, delta>(other).get() );                                // point - difference
+            else
+                return value( get() - value(other).get() );
         }
 
         constexpr value operator-() const noexcept(noexcept(value_type{-get()}))
@@ -177,6 +217,8 @@ namespace units
         value< Value, compose<Units, OtherUnits> >
             operator*(const value<OtherValue, OtherUnits> & other) const noexcept(noexcept(value_type{get()*other.get()}))
         {
+            static_assert(!detail::is_translated<Units>::value && !detail::is_translated<OtherUnits>::value,
+                "Cannot multiply a temperature with an offset. Convert it to K first.");
             return value<Value, compose<Units, OtherUnits> >( get() * other.get() );
         }
 
@@ -185,11 +227,15 @@ namespace units
         template<typename S> requires std::is_arithmetic_v<S>
         constexpr value operator*(const S & v) const noexcept
         {
+            static_assert(!detail::is_translated<Units>::value,
+                "Cannot scale a temperature with an offset. Scale a difference, or convert to K first.");
             return value( get() * static_cast<value_type>(v) );
         }
 
         value & operator*=(const value_type & v) noexcept(noexcept(value_type{get()*v}))
         {
+            static_assert(!detail::is_translated<Units>::value,
+                "Cannot scale a temperature with an offset. Scale a difference, or convert to K first.");
             m_rep *= v;
             return *this;
         }
@@ -198,17 +244,23 @@ namespace units
         constexpr value< Value, compose<Units, pow<OtherUnits, -1> > >
             operator/(const value<OtherValue, OtherUnits> & other) const noexcept(noexcept(value_type{get()/other.get()}))
         {
+            static_assert(!detail::is_translated<Units>::value && !detail::is_translated<OtherUnits>::value,
+                "Cannot divide a temperature with an offset. Convert it to K first.");
             return value<Value, compose<Units, pow<OtherUnits, -1> > >( get() / other.get() );
         }
 
         template<typename S> requires std::is_arithmetic_v<S>
         constexpr value operator/(const S & v) const noexcept
         {
+            static_assert(!detail::is_translated<Units>::value,
+                "Cannot scale a temperature with an offset. Scale a difference, or convert to K first.");
             return value( get() / static_cast<value_type>(v) );
         }
 
         value & operator/=(const value_type & v) noexcept(noexcept(value_type{get()/v}))
         {
+            static_assert(!detail::is_translated<Units>::value,
+                "Cannot scale a temperature with an offset. Scale a difference, or convert to K first.");
             m_rep /= v;
             return *this;
         }
@@ -526,6 +578,10 @@ namespace units
         };
 
 
+        // count_terms looks through a difference.
+        template<typename Term, typename Unit>
+        struct count_terms<Term, delta_unit<Unit> > : count_terms<Term, Unit> {};
+
         // count_terms ignores translation.
         template<typename Term, typename Unit, int N, int D>
         struct count_terms<Term, translate<Unit, N, D> >
@@ -588,6 +644,9 @@ namespace units
             static constexpr bool value = check_terms_equal<Unit, T1, T2>::value;
         };
 
+
+        template<typename Unit, typename T1, typename T2>
+        struct check_terms_equal<delta_unit<Unit>, T1, T2 > : check_terms_equal<Unit, T1, T2> {};
 
         template<typename Unit, int N, int D, typename T1, typename T2>
         struct check_terms_equal<translate<Unit,N,D>, T1, T2 >
@@ -773,6 +832,9 @@ namespace units
         };
 
 
+        template<typename U>
+        struct scaling_factor< delta_unit<U> > : scaling_factor<U> {};
+
         template<typename U, int N, int D>
         struct scaling_factor< translate<U, N, D> >
         {
@@ -873,6 +935,18 @@ namespace units
                 os << '+' << Num;
                 if(Den!=1) os << '/' << Den;
                 os << ')';
+            }
+        };
+
+
+        template<typename Unit>
+        struct output_unit2< delta_unit<Unit> >
+        {
+            template<typename Stream>
+            static void fn(Stream &os)
+            {
+                output_unit<Unit>::fn(os);
+                os << " (difference)";
             }
         };
 

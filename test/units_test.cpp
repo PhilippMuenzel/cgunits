@@ -63,6 +63,24 @@ int main()
     CHECK_NEAR( (units::raise<4, 1>(D<U::m>(2)).get()),            16.0,           0 );
     CHECK_NEAR( (units::raise<4, 1>(F<U::m>(3)).get()),            81.0,           0 );
 
+    // Temperature differences
+    using Cd = D<U::Celsius>;
+    using Kd = D<U::K>;
+    using dFd = D<units::delta_unit<units::detail::delta_of<U::Fahrenheit>::type>>;
+    CHECK_NEAR( Kd(Cd(30) - Cd(20)).get(),                      10.0,           1e-12 );   // C - C is a difference in K
+    CHECK_NEAR( dFd(Cd(30) - Cd(20)).get(),                     18.0,           1e-12 );   // the same difference in F degrees
+    CHECK_NEAR( (Cd(30) + (Cd(30) - Cd(20))).get(),             40.0,           1e-12 );   // C + difference
+    CHECK_NEAR( (Cd(20) + Kd(10)).get(),                        30.0,           1e-12 );   // C + K is C + difference
+    CHECK_NEAR( (Cd(20) - Kd(10)).get(),                        10.0,           1e-12 );
+    {
+        Cd t(20);
+        t += Kd(5);
+        t -= Kd(2);
+        CHECK_NEAR( t.get(),                                    23.0,           1e-12 );
+    }
+    CHECK_NEAR( Cd(Kd(293.15)).get(),                           20.0,           1e-12 );   // explicit absolute K -> C
+    CHECK_NEAR( (Kd(Cd(20)) * 2.0).get(),                       586.3,          1e-12 );   // scale in K, not in C
+
     if (g_failures == 0)
         std::printf("All checks passed\n");
     return g_failures == 0 ? 0 : 1;
