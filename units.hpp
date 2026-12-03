@@ -1030,7 +1030,7 @@ namespace units
         // Non-SI temperature
         typedef translate<K, -27315, 100> Celsius;
         typedef translate<scale<Celsius, 9, 5>, 32> Fahrenheit;
-        typedef translate<Fahrenheit, -45967, 100> Rankine;
+        typedef translate<Fahrenheit, 45967, 100> Rankine;     // 0 R = -459.67 F
 
         // Non-SI time
         typedef scale<s, 1, 60> minute;

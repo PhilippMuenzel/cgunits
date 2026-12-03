@@ -55,6 +55,9 @@ int main()
     CHECK_NEAR( D<U::Fahrenheit>(D<U::Celsius>(100)).get(),     212.0,          1e-12 );
     CHECK_NEAR( D<U::Celsius>(D<U::Fahrenheit>(32)).get(),      0.0,            1e-12 );
     CHECK_NEAR( D<U::K>(D<U::Celsius>(0)).get(),                273.15,         1e-12 );
+    CHECK_NEAR( D<U::K>(D<U::Rankine>(491.67)).get(),           273.15,         1e-12 );
+    CHECK_NEAR( D<U::Fahrenheit>(D<U::Rankine>(0)).get(),       -459.67,        1e-12 );
+    CHECK_NEAR( D<U::Rankine>(D<U::K>(100)).get(),              180.0,          1e-12 );
 
     // Fixed powers (raise<4> returned a reference to a temporary)
     CHECK_NEAR( (units::raise<4, 1>(D<U::m>(2)).get()),            16.0,           0 );
