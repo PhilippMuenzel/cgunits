@@ -55,6 +55,7 @@ namespace units
     }
 
 
+
     // Construct a unit equivalent to Unit1*Unit2
     template<typename Unit1, typename Unit2>
     struct compose;
@@ -68,6 +69,15 @@ namespace units
     // Constructs a unit equivalent to Unit+Num/Den
     template<typename Unit, int Num, int Den=1>
     struct translate;
+
+
+    namespace detail
+    {
+        // True if a unit has an offset somewhere in its chain (Celsius, Fahrenheit, Rankine).
+        template<typename U> struct is_translated : std::false_type {};
+        template<typename U, int N, int D> struct is_translated< translate<U,N,D> > : std::true_type {};
+        template<typename U, int N, int D> struct is_translated< scale<U,N,D> > : is_translated<U> {};
+    }
 
 
     // Constructs a unit equivalent to Unit^(Num/Den)
@@ -373,10 +383,16 @@ namespace units
         {
             // The default implementation assumes that the two quantities are in compatible
             // units up to some scaling factor.  Find the scaling factor and apply it.
+            // The factor is a constant expression, computed once in long double, so a conversion
+            // is one multiply at run time, rounded once. (It was one multiply and one divide for
+            // each level of the unit chain, all at run time, each rounded in the value type.)
+            static constexpr long double factor =
+                scaling_factor<T2>::template fn<long double>() / scaling_factor<T1>::template fn<long double>();
+
             template<typename V>
             static constexpr V fn(const V & v) noexcept(noexcept(V{v}))
             {
-                return v * scaling_factor<T2>::template fn<V>() / scaling_factor<T1>::template fn<V>();
+                return v * static_cast<V>(factor);
             }
         };
 
@@ -432,8 +448,9 @@ namespace units
         };
 
 
-        // Convert from a scaled unit
-        template<typename T, typename U, int Num, int Den>
+        // Convert from a scaled unit. Only for a chain with an offset: the offset must be applied
+        // at its own level. A chain without an offset uses the single factor in convert3.
+        template<typename T, typename U, int Num, int Den> requires is_translated<T>::value
         struct convert2<scale<T, Num, Den>, U>
         {
             template<typename V>
@@ -444,8 +461,8 @@ namespace units
         };
 
 
-        // Convert to a scaled unit
-        template<typename T, typename U, int Num, int Den>
+        // Convert to a scaled unit. Only for a chain with an offset (see above).
+        template<typename T, typename U, int Num, int Den> requires is_translated<U>::value
         struct convert3<T, scale<U, Num, Den> >
         {
             template<typename V>
@@ -602,12 +619,35 @@ namespace units
         // A functor that raises a value to the power Num/Den.
         // The template is specialised for efficiency
         // so that we don't always have to call the std::pow function.
+        template<typename T> constexpr T constexpr_sqrt(T x) noexcept
+        {
+            if (!(x > T(0))) return T(0);
+            T r = x > T(1) ? x : T(1);
+            for (int i = 0; i < 200; ++i)
+            {
+                const T n = (r + x / r) / T(2);
+                if (n == r) break;
+                r = n;
+            }
+            return r;
+        }
+
         template<int Num, int Den, int Div, int Mod>
         struct fixed_power
         {
-            template<typename T> static T pow(const T & t) noexcept(false)
+            // Half powers are constexpr, so the conversion factor of a unit like pow<m2, 1, 2>
+            // is still a constant expression. Other fractional powers use std::pow.
+            template<typename T> static constexpr T pow(const T & t) noexcept(false)
             {
-                return std::pow(t, static_cast<T>(Num)/static_cast<T>(Den));
+                if constexpr (Den == 2)
+                {
+                    const T root = constexpr_sqrt(t);
+                    T r = T(1);
+                    for (int i = 0; i < (Num < 0 ? -Num : Num); ++i) r *= root;
+                    return Num < 0 ? T(1) / r : r;
+                }
+                else
+                    return std::pow(t, static_cast<T>(Num)/static_cast<T>(Den));
             }
         };
 

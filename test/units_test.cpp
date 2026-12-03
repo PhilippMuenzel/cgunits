@@ -32,6 +32,16 @@ int main()
     CHECK_NEAR( D<U::m>(D<U::nautical_mile>(1)).get(),          1852.0,         1e-15 );
     CHECK_NEAR( D<msc>(D<U::knot>(1)).get(), 1852.0 / 3600.0, 1e-15 );
 
+    // One factor per conversion: the same float result as a hand-written constant
+    {
+        bool same = true;
+        for (float x : { 0.1f, 1.0f, 3.0f, 1234.5f, 35000.0f, -7.25f })
+            same = same && F<U::m>(F<U::foot>(x)).get() == x * 0.3048f;
+        CHECK_NEAR( same ? 1 : 0,                                1,              0 );
+    }
+    CHECK_NEAR( D<U::m>(units::sqrt(D<U::m2>(16))).get(),       4.0,            1e-15 );   // half power factor
+    CHECK_NEAR( D<U::Celsius>(D<U::Fahrenheit>(-40)).get(),     -40.0,          1e-12 );   // chain with an offset
+
     // Temperature points
     CHECK_NEAR( D<U::Fahrenheit>(D<U::Celsius>(100)).get(),     212.0,          1e-12 );
     CHECK_NEAR( D<U::Celsius>(D<U::Fahrenheit>(32)).get(),      0.0,            1e-12 );
