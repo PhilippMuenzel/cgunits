@@ -1,0 +1,43 @@
+// Runtime checks for units.hpp. Build and run with run_tests.sh.
+
+#include "../units.hpp"
+
+#include <cmath>
+#include <cstdio>
+
+namespace U = units::units;
+template<typename T> using F = units::value<float, T>;
+template<typename T> using D = units::value<double, T>;
+using msc = units::compose<U::m, units::pow<U::s, -1>>;   // metres per second
+
+static int g_failures = 0;
+
+static void check_near(const char * what, double got, double want, double rel_tol)
+{
+    const double err = std::fabs(got - want);
+    const double lim = rel_tol * std::fmax(std::fabs(want), 1e-300);
+    if (err > lim)
+    {
+        std::printf("FAIL %s: got %.17g, want %.17g\n", what, got, want);
+        ++g_failures;
+    }
+}
+
+#define CHECK_NEAR(expr, want, tol) check_near(#expr, double(expr), double(want), tol)
+
+int main()
+{
+    // Length and speed (exact definitions)
+    CHECK_NEAR( D<U::m>(D<U::foot>(1)).get(),                   0.3048,         1e-15 );
+    CHECK_NEAR( D<U::m>(D<U::nautical_mile>(1)).get(),          1852.0,         1e-15 );
+    CHECK_NEAR( D<msc>(D<U::knot>(1)).get(), 1852.0 / 3600.0, 1e-15 );
+
+    // Temperature points
+    CHECK_NEAR( D<U::Fahrenheit>(D<U::Celsius>(100)).get(),     212.0,          1e-12 );
+    CHECK_NEAR( D<U::Celsius>(D<U::Fahrenheit>(32)).get(),      0.0,            1e-12 );
+    CHECK_NEAR( D<U::K>(D<U::Celsius>(0)).get(),                273.15,         1e-12 );
+
+    if (g_failures == 0)
+        std::printf("All checks passed\n");
+    return g_failures == 0 ? 0 : 1;
+}
