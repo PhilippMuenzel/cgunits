@@ -1020,9 +1020,12 @@ namespace units
     namespace units
     {
         // Non-SI mass
-        typedef scale<kg, 22046223, 10000000> lb;
+        typedef scale<kg, 100000000, 45359237> lb;     // 1 lb = 0.45359237 kg exactly
         typedef scale<lb, 16> oz;
         typedef scale<kg, 1, 1000> tonne;
+
+        // Non-SI force: pound-force = 1 lb * standard gravity (9.80665 m/s^2 exactly)
+        typedef compose<lb, scale<compose<m, pow<s, -2> >, 100000, 980665> > pound_force;
 
         // Non-SI temperature
         typedef translate<K, -27315, 100> Celsius;
@@ -1061,7 +1064,7 @@ namespace units
         typedef scale<liter, 10> dl;
         typedef scale<liter, 100> cl;
         typedef pow<m,3> m3;
-        typedef scale<liter, 1000, 3785> gallon;
+        typedef scale<cuin, 1, 231> gallon;            // US gallon = 231 in^3 exactly
 
         // Non-SI velocity
         typedef compose<mile, pow<hour,-1> > mph;
@@ -1079,11 +1082,11 @@ namespace units
 
         // Pressure
         typedef scale<Pa, 1, 1000> kPa;
-        typedef scale<kPa, 1450377, 10000000> psi;
+        typedef compose<pound_force, pow<inch, -2> > psi;
         typedef scale<kPa, 10> millibar;
         typedef scale<kPa, 10> hPa;
         typedef scale<hPa, 100000, 3386389> inHg;
-        typedef scale<Pa, 1000, 133322> Torr;
+        typedef scale<Pa, 760, 101325> Torr;           // 1 atm = 760 Torr = 101325 Pa exactly
         typedef scale<Torr, 1> mmHg;
 
         // Other
@@ -1109,10 +1112,11 @@ namespace units
         typedef compose<lb, pow<gallon, -1> > lbpgal;
 
         //power
-        typedef scale<W, 10, 7457> hp;
+        typedef scale<compose<compose<foot, pound_force>, pow<s, -1> >, 1, 550> hp;   // 550 ft*lbf/s
     }
 
     UNIT_DISPLAY_NAME( units::lb,           "lb" )
+    UNIT_DISPLAY_NAME( units::pound_force,  "lbf" )
     UNIT_DISPLAY_NAME( units::oz,           "oz" )
     UNIT_DISPLAY_NAME( units::tonne,        "tonnes" )
     UNIT_DISPLAY_NAME( units::Celsius,      "'C" )
@@ -1216,6 +1220,7 @@ namespace units
 
         // Non-SI
         typedef value<double, units::lb> lb;
+        typedef value<double, units::pound_force> pound_force;
         typedef value<double, units::oz> oz;
         typedef value<double, units::tonne> tonne;
 
@@ -1340,6 +1345,7 @@ namespace units
 
 		// Non-SI
 		typedef value<float, units::lb> lb;
+		typedef value<float, units::pound_force> pound_force;
 		typedef value<float, units::oz> oz;
 		typedef value<float, units::tonne> tonne;
 

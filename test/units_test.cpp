@@ -32,6 +32,15 @@ int main()
     CHECK_NEAR( D<U::m>(D<U::nautical_mile>(1)).get(),          1852.0,         1e-15 );
     CHECK_NEAR( D<msc>(D<U::knot>(1)).get(), 1852.0 / 3600.0, 1e-15 );
 
+    // Exact definitions of non-SI units
+    CHECK_NEAR( D<U::kg>(D<U::lb>(1)).get(),                    0.45359237,     1e-15 );
+    CHECK_NEAR( D<U::lb>(D<U::kg>(1)).get(),                    1.0 / 0.45359237, 1e-15 );
+    CHECK_NEAR( D<U::liter>(D<U::gallon>(1)).get(),             3.785411784,    1e-15 );
+    CHECK_NEAR( D<U::N>(D<U::pound_force>(1)).get(),            4.4482216152605, 1e-14 );
+    CHECK_NEAR( D<U::Pa>(D<U::psi>(1)).get(),                   6894.757293168361, 1e-14 );
+    CHECK_NEAR( D<U::W>(D<U::hp>(1)).get(),                     745.69987158227022, 1e-14 );
+    CHECK_NEAR( D<U::Pa>(D<U::Torr>(760)).get(),                101325.0,       1e-15 );
+
     // One factor per conversion: the same float result as a hand-written constant
     {
         bool same = true;
