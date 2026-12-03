@@ -35,6 +35,7 @@
 #include <cmath>
 #include <boost/serialization/nvp.hpp>
 #include <iostream>
+#include <type_traits>
 
 namespace units
 {
@@ -42,6 +43,8 @@ namespace units
     {
         // Forward
         template<typename T1, typename T2> struct convert;
+        template<typename T1, typename T2> struct convertible;
+        template<typename U> struct scaling_factor;
 
         // Allows construction of no units
         struct none;
@@ -76,6 +79,13 @@ namespace units
     typedef pow<detail::none, 0> unit;
 
 
+    namespace detail
+    {
+        // True if a To can be list-initialised from a From without narrowing.
+        template<typename From, typename To>
+        concept non_narrowing = requires(const From & f) { To{ f }; };
+    }
+
     // A value with a unit.
     //    Value is the type you are storing
     //    Units is the units of the value
@@ -96,7 +106,7 @@ namespace units
         {
         }
 
-        template<typename OtherValue, typename OtherUnits>
+        template<typename OtherValue, typename OtherUnits> requires detail::non_narrowing<OtherValue, Value>
         CONSTEXPR_MEM value(const value<OtherValue, OtherUnits> & v) noexcept(noexcept(value_type{v.get()})):
             m_rep{ detail::convert<OtherUnits, Units>::fn( v.get() ) }
         {
@@ -107,34 +117,42 @@ namespace units
             return m_rep;
         }
 
-        template<typename OtherValue, typename OtherUnits>
+        // A pure number (a ratio of like units, radians included, since rad is m/m) is its raw value.
+        // A scaled one (degrees, percent, km/m) is not, so it still needs an explicit conversion.
+        constexpr operator value_type() const noexcept
+            requires detail::convertible<Units, pow<detail::none, 0>>::value && (detail::scaling_factor<Units>::template fn<Value>() == Value(1))
+        {
+            return m_rep;
+        }
+
+        template<typename OtherValue, typename OtherUnits> requires detail::non_narrowing<OtherValue, Value>
         CONSTEXPR_MEM value & operator=(const value<OtherValue, OtherUnits> & other) noexcept(noexcept(value_type{other.get()}))
         {
             m_rep = value(other).get();
             return *this;
         }
 
-        template<typename OtherValue, typename OtherUnits>
+        template<typename OtherValue, typename OtherUnits> requires detail::non_narrowing<OtherValue, Value>
         constexpr value operator+(const value<OtherValue, OtherUnits> & other) const noexcept(noexcept(value_type{get()+other.get()}))
         {
             return value( get() + value(other).get() );
         }
 
-        template<typename OtherValue, typename OtherUnits>
+        template<typename OtherValue, typename OtherUnits> requires detail::non_narrowing<OtherValue, Value>
         value &operator+=(const value<OtherValue, OtherUnits> & other) noexcept(noexcept(value_type{get()+other.get()}))
         {
             m_rep += value(other).get();
             return *this;
         }
 
-        template<typename OtherValue, typename OtherUnits>
+        template<typename OtherValue, typename OtherUnits> requires detail::non_narrowing<OtherValue, Value>
         value &operator-=(const value<OtherValue, OtherUnits> & other) noexcept(noexcept(value_type{get()-other.get()}))
         {
             m_rep -= value(other).get();
             return *this;
         }
 
-        template<typename OtherValue, typename OtherUnits>
+        template<typename OtherValue, typename OtherUnits> requires detail::non_narrowing<OtherValue, Value>
         constexpr value operator-(const value<OtherValue, OtherUnits> & other) const noexcept(noexcept(value_type{get()-other.get()}))
         {
             return value( get() - value(other).get() );
@@ -145,16 +163,19 @@ namespace units
             return value( -get() );
         }
 
-        template<typename OtherValue, typename OtherUnits>
+        template<typename OtherValue, typename OtherUnits> requires detail::non_narrowing<OtherValue, Value>
         value< Value, compose<Units, OtherUnits> >
             operator*(const value<OtherValue, OtherUnits> & other) const noexcept(noexcept(value_type{get()*other.get()}))
         {
             return value<Value, compose<Units, OtherUnits> >( get() * other.get() );
         }
 
-        constexpr value operator*(const value_type & v) const noexcept(noexcept(value_type{get()*v}))
+        // a template, so a scalar of another arithmetic type is an exact match: otherwise a pure
+        // number times an int ties with the built-in operator on its conversion to value_type
+        template<typename S> requires std::is_arithmetic_v<S>
+        constexpr value operator*(const S & v) const noexcept
         {
-            return value( get() * v );
+            return value( get() * static_cast<value_type>(v) );
         }
 
         value & operator*=(const value_type & v) noexcept(noexcept(value_type{get()*v}))
@@ -163,16 +184,17 @@ namespace units
             return *this;
         }
 
-        template<typename OtherValue, typename OtherUnits>
+        template<typename OtherValue, typename OtherUnits> requires detail::non_narrowing<OtherValue, Value>
         constexpr value< Value, compose<Units, pow<OtherUnits, -1> > >
             operator/(const value<OtherValue, OtherUnits> & other) const noexcept(noexcept(value_type{get()/other.get()}))
         {
             return value<Value, compose<Units, pow<OtherUnits, -1> > >( get() / other.get() );
         }
 
-        constexpr value operator/(const value_type & v) const noexcept(noexcept(value_type{get()/v}))
+        template<typename S> requires std::is_arithmetic_v<S>
+        constexpr value operator/(const S & v) const noexcept
         {
-            return value( get() / v );
+            return value( get() / static_cast<value_type>(v) );
         }
 
         value & operator/=(const value_type & v) noexcept(noexcept(value_type{get()/v}))
@@ -183,41 +205,74 @@ namespace units
 
 		auto operator<=>(const value& other) const = default;
 
-        template<typename OtherValue, typename OtherUnits>
+        template<typename OtherValue, typename OtherUnits> requires detail::non_narrowing<OtherValue, Value>
         constexpr bool operator==(const value<OtherValue, OtherUnits> & other) const noexcept(noexcept(get()==other.get()))
         {
             return get() == value(other).get();
         }
 
-        template<typename OtherValue, typename OtherUnits>
+        template<typename OtherValue, typename OtherUnits> requires detail::non_narrowing<OtherValue, Value>
         constexpr bool operator!=(const value<OtherValue, OtherUnits> & other) const noexcept(noexcept(get()!=other.get()))
         {
             return get() != value(other).get();
         }
 
-        template<typename OtherValue, typename OtherUnits>
+        template<typename OtherValue, typename OtherUnits> requires detail::non_narrowing<OtherValue, Value>
         constexpr bool operator<(const value<OtherValue, OtherUnits> & other) const noexcept(noexcept(get()<other.get()))
         {
             return get() < value(other).get();
         }
 
-        template<typename OtherValue, typename OtherUnits>
+        template<typename OtherValue, typename OtherUnits> requires detail::non_narrowing<OtherValue, Value>
         constexpr bool operator<=(const value<OtherValue, OtherUnits> & other) const noexcept(noexcept(get()<=other.get()))
         {
             return get() <= value(other).get();
         }
 
-        template<typename OtherValue, typename OtherUnits>
+        template<typename OtherValue, typename OtherUnits> requires detail::non_narrowing<OtherValue, Value>
         constexpr bool operator>(const value<OtherValue, OtherUnits> & other) const  noexcept(noexcept(get()>other.get()))
         {
             return get() > value(other).get();
         }
 
-        template<typename OtherValue, typename OtherUnits>
+        template<typename OtherValue, typename OtherUnits> requires detail::non_narrowing<OtherValue, Value>
         constexpr bool operator>=(const value<OtherValue, OtherUnits> & other) const noexcept(noexcept(get()>=other.get()))
         {
             return get() >= value(other).get();
         }
+
+        // The members above brace-initialise value_type, so a narrowing OtherValue (double into a float
+        // value) is ill-formed there, but only diagnosed once per instantiation and not at all where
+        // narrowing warnings are off. These deleted overloads reject every such use where it is written.
+        // Convert explicitly instead, e.g. value<float, U>(float(other.get())).
+        template<typename OtherValue, typename OtherUnits> requires (!detail::non_narrowing<OtherValue, Value>)
+        value(const value<OtherValue, OtherUnits> &) = delete;
+        template<typename OtherValue, typename OtherUnits> requires (!detail::non_narrowing<OtherValue, Value>)
+        value & operator=(const value<OtherValue, OtherUnits> &) = delete;
+        template<typename OtherValue, typename OtherUnits> requires (!detail::non_narrowing<OtherValue, Value>)
+        value operator+(const value<OtherValue, OtherUnits> &) const = delete;
+        template<typename OtherValue, typename OtherUnits> requires (!detail::non_narrowing<OtherValue, Value>)
+        value & operator+=(const value<OtherValue, OtherUnits> &) = delete;
+        template<typename OtherValue, typename OtherUnits> requires (!detail::non_narrowing<OtherValue, Value>)
+        value & operator-=(const value<OtherValue, OtherUnits> &) = delete;
+        template<typename OtherValue, typename OtherUnits> requires (!detail::non_narrowing<OtherValue, Value>)
+        value operator-(const value<OtherValue, OtherUnits> &) const = delete;
+        template<typename OtherValue, typename OtherUnits> requires (!detail::non_narrowing<OtherValue, Value>)
+        void operator*(const value<OtherValue, OtherUnits> &) const = delete;
+        template<typename OtherValue, typename OtherUnits> requires (!detail::non_narrowing<OtherValue, Value>)
+        void operator/(const value<OtherValue, OtherUnits> &) const = delete;
+        template<typename OtherValue, typename OtherUnits> requires (!detail::non_narrowing<OtherValue, Value>)
+        bool operator==(const value<OtherValue, OtherUnits> &) const = delete;
+        template<typename OtherValue, typename OtherUnits> requires (!detail::non_narrowing<OtherValue, Value>)
+        bool operator!=(const value<OtherValue, OtherUnits> &) const = delete;
+        template<typename OtherValue, typename OtherUnits> requires (!detail::non_narrowing<OtherValue, Value>)
+        bool operator<(const value<OtherValue, OtherUnits> &) const = delete;
+        template<typename OtherValue, typename OtherUnits> requires (!detail::non_narrowing<OtherValue, Value>)
+        bool operator<=(const value<OtherValue, OtherUnits> &) const = delete;
+        template<typename OtherValue, typename OtherUnits> requires (!detail::non_narrowing<OtherValue, Value>)
+        bool operator>(const value<OtherValue, OtherUnits> &) const = delete;
+        template<typename OtherValue, typename OtherUnits> requires (!detail::non_narrowing<OtherValue, Value>)
+        bool operator>=(const value<OtherValue, OtherUnits> &) const = delete;
 
         value & operator++() noexcept(noexcept(value_type{get()}))
         {
@@ -975,9 +1030,10 @@ namespace units
         typedef compose<nautical_mile, pow<hour,-1> > knot;
         typedef compose< foot, pow<minute, -1> > fpm;
 
-        // Angles
-        typedef scale<rad, 180000000, 3141593> degree;
-        typedef scale<rad, 200000000, 3141593> grad;
+        // Angles. The ratios are 180/pi and 200/pi, exact to double precision, so a conversion agrees
+        // with std trig on M_PI radians.
+        typedef scale<rad, 1204537366, 21023143> degree;
+        typedef scale<rad, 707761077, 11117485> grad;
         typedef scale< degree, 60 > degree_minute;
         typedef scale< degree_minute, 60 > degree_second;
 
