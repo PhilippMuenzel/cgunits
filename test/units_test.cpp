@@ -81,6 +81,17 @@ int main()
     CHECK_NEAR( Cd(Kd(293.15)).get(),                           20.0,           1e-12 );   // explicit absolute K -> C
     CHECK_NEAR( (Kd(Cd(20)) * 2.0).get(),                       586.3,          1e-12 );   // scale in K, not in C
 
+    // Angles and angular rates
+    using radps = units::compose<U::rad, units::pow<U::s, -1>>;
+    CHECK_NEAR( D<U::rad>(D<U::degree>(180)).get(),             3.141592653589793, 1e-15 );
+    CHECK_NEAR( D<radps>(D<U::rpm>(60)).get(),                  2.0 * 3.141592653589793, 1e-15 );
+    CHECK_NEAR( D<U::degree>(D<U::rev>(1)).get(),               360.0,          1e-15 );
+    CHECK_NEAR( units::sin(D<U::degree>(30)),                   0.5,            1e-15 );
+    CHECK_NEAR( D<msc>(D<radps>(10) * D<U::m>(2) * units::per_rad<double>).get(),   20.0,   1e-15 );
+    CHECK_NEAR( D<U::W>(D<units::compose<U::N, U::m>>(100) * D<radps>(D<U::rpm>(60)) * units::per_rad<double>).get(), 628.3185307179587, 1e-14 );
+    CHECK_NEAR( D<U::Hz>(D<radps>(2.0 * 3.141592653589793) * units::per_rev<double>).get(), 1.0, 1e-15 );
+    CHECK_NEAR( double(D<units::compose<U::rad, units::pow<U::rad, -1>>>(2.5)), 2.5, 0 );          // rad/rad is a pure number
+
     if (g_failures == 0)
         std::printf("All checks passed\n");
     return g_failures == 0 ? 0 : 1;

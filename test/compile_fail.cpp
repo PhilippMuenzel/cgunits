@@ -31,4 +31,19 @@ void cases()
 #if CASE == 8   // a -= b with two temperatures gives a difference, not a temperature
     F<U::Celsius> h(10); h -= F<U::Celsius>(5);
 #endif
+#if CASE == 9   // an angle is not a plain number
+    F<U::unit> i = F<U::degree>(90);
+#endif
+#if CASE == 10  // an angular rate is not a frequency (2*pi)
+    F<units::compose<U::rad, units::pow<U::s, -1>>> j = F<U::Hz>(1);
+#endif
+#if CASE == 11  // a ratio is not an angle
+    F<U::rad> k = F<U::percent>(50);
+#endif
+#if CASE == 12  // an angle does not convert to a raw float implicitly
+    float l = F<U::rad>(1);
+#endif
+#if CASE == 13  // rad/s times m is not m/s without per_rad
+    F<units::compose<U::m, units::pow<U::s, -1>>> m = F<units::compose<U::rad, units::pow<U::s, -1>>>(1) * F<U::m>(1);
+#endif
 }

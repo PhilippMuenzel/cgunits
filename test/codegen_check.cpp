@@ -15,4 +15,8 @@ extern "C" float ft_to_m(float x)                     { return F<U::m>(F<U::foot
 extern "C" float kt_to_msc(float x)                   { return F<msc>(F<U::knot>(x)).get(); }
 extern "C" float fpm_times_s_to_ft(float v, float t)  { return F<U::foot>(F<fpm>(v) * F<U::s>(t)).get(); }
 extern "C" float lb_to_kg(float x)                    { return F<U::kg>(F<U::lb>(x)).get(); }
+using radps = units::compose<U::rad, units::pow<U::s, -1> >;
+using Nm   = units::compose<U::N, U::m>;
+extern "C" float tip_speed(float w, float r)       { return F<msc>(F<radps>(w) * F<U::m>(r) * units::per_rad<float>).get(); }
+extern "C" float shaft_power_rpm(float q, float n) { return F<U::W>(F<Nm>(q) * F<radps>(F<U::rpm>(n)) * units::per_rad<float>).get(); }
 extern "C" float c_to_f(float x)                      { return F<U::Fahrenheit>(F<U::Celsius>(x)).get(); }

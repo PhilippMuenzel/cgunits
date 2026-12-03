@@ -149,8 +149,9 @@ namespace units
             return m_rep;
         }
 
-        // A pure number (a ratio of like units, radians included, since rad is m/m) is its raw value.
-        // A scaled one (degrees, percent, km/m) is not, so it still needs an explicit conversion.
+        // A pure number (a ratio of like units) is its raw value. A scaled one (percent, km/m) is not,
+        // so it still needs an explicit conversion. An angle is not a pure number (rad is a base
+        // dimension), so it has no implicit conversion either: use .get() or units::sin/cos/tan.
         constexpr operator value_type() const noexcept
             requires detail::convertible<Units, pow<detail::none, 0>>::value && (detail::scaling_factor<Units>::template fn<Value>() == Value(1))
         {
@@ -1007,8 +1008,11 @@ namespace units
     namespace units
     {
         // SI derived units:
-        typedef compose<m, pow<m, -1> > rad;
-        typedef compose<pow<m,2>, pow<m,-2> > sr;
+        // Angle is a base dimension, so an angle never converts to or from a plain number, a ratio,
+        // or a frequency. A formula that uses an angle as a length ratio (arc length s = theta*r,
+        // tip speed v = omega*r, power P = torque*omega) must say so with per_rad.
+        struct rad;
+        typedef pow<rad, 2> sr;
         typedef pow<s,-1> Hz;
         typedef compose<m, compose<kg, pow<s,-2> > > N;
         typedef compose<N, pow<m,-2> > Pa;
@@ -1164,7 +1168,8 @@ namespace units
         typedef scale<Torr, 1> mmHg;
 
         // Other
-        typedef scale<Hz, 60> rpm;
+        typedef scale<degree, 1, 360> rev;     // one revolution = 360 degrees = 2*pi rad
+        typedef compose<rev, pow<minute, -1> > rpm;
         typedef scale<unit, 100> percent;
         typedef scale<unit, 1, 12> dozen;
         typedef scale<unit, 1, 13> bakers_dozen;
@@ -1234,6 +1239,7 @@ namespace units
     UNIT_DISPLAY_NAME( units::mmHg,         "mmHg" )
     UNIT_DISPLAY_NAME( units::percent,      "%" )
     UNIT_DISPLAY_NAME( units::rpm,          "rpm" )
+    UNIT_DISPLAY_NAME( units::rev,          "rev" )
     UNIT_DISPLAY_NAME( units::dozen,        "dozen" )
     UNIT_DISPLAY_NAME( units::bakers_dozen, "bakers dozen" )
     UNIT_DISPLAY_NAME( units::ms2,          "m/s2" )
@@ -1353,6 +1359,7 @@ namespace units
 
         typedef value<double, units::percent> percent;
         typedef value<double, units::rpm> rpm;
+        typedef value<double, units::rev> rev;
         typedef value<double, units::dozen> dozen;
         typedef value<double, units::bakers_dozen> bakers_dozen;
         typedef value<double, units::ms2> ms2;
@@ -1478,6 +1485,7 @@ namespace units
 
 		typedef value<float, units::percent> percent;
 		typedef value<float, units::rpm> rpm;
+		typedef value<float, units::rev> rev;
 		typedef value<float, units::dozen> dozen;
 		typedef value<float, units::bakers_dozen> bakers_dozen;
 		typedef value<float, units::ms2> ms2;
@@ -1530,6 +1538,16 @@ namespace units
         constexpr value<double, units::m> lightyear (9.4605284e15);
         constexpr value<double, compose<units::m, pow<units::s,-2> > > g ( 9.80665 );
     }
+
+
+    // Remove one radian (per_rad) or one revolution (per_rev) from a unit, on purpose.
+    //   tip speed:   mscf v = omega * r * per_rad<float>;            (rad/s * m -> m/s)
+    //   power:       Wf   P = torque * omega * per_rad<float>;       (N*m * rad/s -> W)
+    //   frequency:   Hzf  f = omega * per_rev<float>;                (rad/s -> 1/s, 2*pi rad/s = 1 Hz)
+    // Use per_rev, not per_rad, for a frequency: omega * per_rad gives radians per second as Hz,
+    // which is wrong by 2*pi.
+    template<typename Value> inline constexpr value<Value, pow<units::rad, -1> > per_rad{ Value(1) };
+    template<typename Value> inline constexpr value<Value, pow<units::rev, -1> > per_rev{ Value(1) };
 
 
     // Trigonometry
