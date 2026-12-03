@@ -645,7 +645,7 @@ namespace units
         template<int N, int D>
         struct fixed_power<N, D, 4, 0>
         {
-            template<typename T> static constexpr const T & pow(const T & t) noexcept(noexcept(T{t*t}))
+            template<typename T> static constexpr T pow(const T & t) noexcept(noexcept(T{t*t}))
             {
                 T u = t*t;
                 return u*u;

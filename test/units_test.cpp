@@ -37,6 +37,10 @@ int main()
     CHECK_NEAR( D<U::Celsius>(D<U::Fahrenheit>(32)).get(),      0.0,            1e-12 );
     CHECK_NEAR( D<U::K>(D<U::Celsius>(0)).get(),                273.15,         1e-12 );
 
+    // Fixed powers (raise<4> returned a reference to a temporary)
+    CHECK_NEAR( (units::raise<4, 1>(D<U::m>(2)).get()),            16.0,           0 );
+    CHECK_NEAR( (units::raise<4, 1>(F<U::m>(3)).get()),            81.0,           0 );
+
     if (g_failures == 0)
         std::printf("All checks passed\n");
     return g_failures == 0 ? 0 : 1;
