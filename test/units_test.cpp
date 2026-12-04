@@ -92,6 +92,16 @@ int main()
     CHECK_NEAR( D<U::Hz>(D<radps>(2.0 * 3.141592653589793) * units::per_rev<double>).get(), 1.0, 1e-15 );
     CHECK_NEAR( double(D<units::compose<U::rad, units::pow<U::rad, -1>>>(2.5)), 2.5, 0 );          // rad/rad is a pure number
 
+    // angle/distance conversions:
+    F<U::foot> altitude_change(2000);
+    F<U::nautical_mile> distance(5);
+    F<U::degree> fpa = atan2(altitude_change, distance);    // flight path angle
+    CHECK_NEAR( fpa.get(), 3.7664344310760498, 1e-15);
+    F<U::fpm> vsr = F<U::knot>(90) * tan(fpa);              // vertical speed required
+    CHECK_NEAR( vsr.get(), 600, 1e-15);
+    F<U::nautical_mile> dis_req = F<U::foot>(3000)/tan(atan2(F<U::fpm>(500), F<U::knot>(100)));
+    CHECK_NEAR( dis_req.get(), 10, 1e-15);
+
     if (g_failures == 0)
         std::printf("All checks passed\n");
     return g_failures == 0 ? 0 : 1;
