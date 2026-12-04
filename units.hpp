@@ -55,6 +55,7 @@ namespace units
     }
 
 
+
     // Construct a unit equivalent to Unit1*Unit2
     template<typename Unit1, typename Unit2>
     struct compose;
@@ -68,6 +69,35 @@ namespace units
     // Constructs a unit equivalent to Unit+Num/Den
     template<typename Unit, int Num, int Den=1>
     struct translate;
+
+
+    // A difference of two temperatures that have an offset (Celsius, Fahrenheit, Rankine).
+    // It has the dimension and the scale of Unit, but it never converts to a unit with an offset.
+    template<typename Unit>
+    struct delta_unit;
+
+
+    namespace detail
+    {
+        // True if a unit has an offset somewhere in its chain (Celsius, Fahrenheit, Rankine).
+        // Such a value is a point on a scale, not an amount, so it cannot be added or scaled.
+        template<typename U> struct is_translated : std::false_type {};
+        template<typename U, int N, int D> struct is_translated< translate<U,N,D> > : std::true_type {};
+        template<typename U, int N, int D> struct is_translated< scale<U,N,D> > : is_translated<U> {};
+
+        // The unit of a difference of two points: the same scale, without the offset.
+        template<typename U> struct delta_of { typedef U type; };
+        template<typename U, int N, int D> struct delta_of< translate<U,N,D> > { typedef typename delta_of<U>::type type; };
+        template<typename U, int N, int D> struct delta_of< scale<U,N,D> > { typedef scale<typename delta_of<U>::type, N, D> type; };
+
+        template<typename U> struct is_delta : std::false_type {};
+        template<typename U> struct is_delta< delta_unit<U> > : std::true_type {};
+
+        // A point can be made from a plain value of the same dimension (an absolute temperature
+        // in K, say), but only with an explicit conversion, never by accident.
+        template<typename To, typename From>
+        inline constexpr bool point_from_amount = is_translated<To>::value && !is_translated<From>::value;
+    }
 
 
     // Constructs a unit equivalent to Unit^(Num/Den)
@@ -107,9 +137,11 @@ namespace units
         }
 
         template<typename OtherValue, typename OtherUnits> requires detail::non_narrowing<OtherValue, Value>
-        CONSTEXPR_MEM value(const value<OtherValue, OtherUnits> & v) noexcept(noexcept(value_type{v.get()})):
+        CONSTEXPR_MEM explicit(detail::point_from_amount<Units, OtherUnits>) value(const value<OtherValue, OtherUnits> & v) noexcept(noexcept(value_type{v.get()})):
             m_rep{ detail::convert<OtherUnits, Units>::fn( v.get() ) }
         {
+            static_assert(!(detail::is_translated<Units>::value && detail::is_delta<OtherUnits>::value),
+                "A temperature difference cannot become a temperature. Add it to a temperature instead.");
         }
 
         constexpr const value_type & get() const noexcept
@@ -117,15 +149,16 @@ namespace units
             return m_rep;
         }
 
-        // A pure number (a ratio of like units, radians included, since rad is m/m) is its raw value.
-        // A scaled one (degrees, percent, km/m) is not, so it still needs an explicit conversion.
+        // A pure number (a ratio of like units) is its raw value. A scaled one (percent, km/m) is not,
+        // so it still needs an explicit conversion. An angle is not a pure number (rad is a base
+        // dimension), so it has no implicit conversion either: use .get() or units::sin/cos/tan.
         constexpr operator value_type() const noexcept
             requires detail::convertible<Units, pow<detail::none, 0>>::value && (detail::scaling_factor<Units>::template fn<Value>() == Value(1))
         {
             return m_rep;
         }
 
-        template<typename OtherValue, typename OtherUnits> requires detail::non_narrowing<OtherValue, Value>
+        template<typename OtherValue, typename OtherUnits> requires (detail::non_narrowing<OtherValue, Value> && !detail::point_from_amount<Units, OtherUnits>)
         CONSTEXPR_MEM value & operator=(const value<OtherValue, OtherUnits> & other) noexcept(noexcept(value_type{other.get()}))
         {
             m_rep = value(other).get();
@@ -135,27 +168,45 @@ namespace units
         template<typename OtherValue, typename OtherUnits> requires detail::non_narrowing<OtherValue, Value>
         constexpr value operator+(const value<OtherValue, OtherUnits> & other) const noexcept(noexcept(value_type{get()+other.get()}))
         {
-            return value( get() + value(other).get() );
+            if constexpr (detail::is_translated<Units>::value)
+            {
+                static_assert(!detail::is_translated<OtherUnits>::value,
+                    "Cannot add two temperatures. Add a difference (for example K) to a temperature.");
+                return value( get() + value<Value, typename detail::delta_of<Units>::type>(other).get() );   // point + difference
+            }
+            else
+                return value( get() + value(other).get() );
         }
 
         template<typename OtherValue, typename OtherUnits> requires detail::non_narrowing<OtherValue, Value>
         value &operator+=(const value<OtherValue, OtherUnits> & other) noexcept(noexcept(value_type{get()+other.get()}))
         {
-            m_rep += value(other).get();
+            *this = *this + other;
             return *this;
         }
 
         template<typename OtherValue, typename OtherUnits> requires detail::non_narrowing<OtherValue, Value>
         value &operator-=(const value<OtherValue, OtherUnits> & other) noexcept(noexcept(value_type{get()-other.get()}))
         {
-            m_rep -= value(other).get();
+            static_assert(!(detail::is_translated<Units>::value && detail::is_translated<OtherUnits>::value),
+                "A temperature minus a temperature is a difference, not a temperature. Use a - b, not a -= b.");
+            if constexpr (detail::is_translated<Units>::value)
+                m_rep -= value<Value, typename detail::delta_of<Units>::type>(other).get();               // point - difference
+            else
+                m_rep -= value(other).get();
             return *this;
         }
 
         template<typename OtherValue, typename OtherUnits> requires detail::non_narrowing<OtherValue, Value>
-        constexpr value operator-(const value<OtherValue, OtherUnits> & other) const noexcept(noexcept(value_type{get()-other.get()}))
+        constexpr auto operator-(const value<OtherValue, OtherUnits> & other) const noexcept(noexcept(value_type{get()-other.get()}))
         {
-            return value( get() - value(other).get() );
+            typedef typename detail::delta_of<Units>::type delta;
+            if constexpr (detail::is_translated<Units>::value && detail::is_translated<OtherUnits>::value)
+                return value<Value, delta_unit<delta> >( get() - value(other).get() );                    // point - point
+            else if constexpr (detail::is_translated<Units>::value)
+                return value( get() - value<Value, delta>(other).get() );                                // point - difference
+            else
+                return value( get() - value(other).get() );
         }
 
         constexpr value operator-() const noexcept(noexcept(value_type{-get()}))
@@ -167,6 +218,8 @@ namespace units
         value< Value, compose<Units, OtherUnits> >
             operator*(const value<OtherValue, OtherUnits> & other) const noexcept(noexcept(value_type{get()*other.get()}))
         {
+            static_assert(!detail::is_translated<Units>::value && !detail::is_translated<OtherUnits>::value,
+                "Cannot multiply a temperature with an offset. Convert it to K first.");
             return value<Value, compose<Units, OtherUnits> >( get() * other.get() );
         }
 
@@ -175,11 +228,15 @@ namespace units
         template<typename S> requires std::is_arithmetic_v<S>
         constexpr value operator*(const S & v) const noexcept
         {
+            static_assert(!detail::is_translated<Units>::value,
+                "Cannot scale a temperature with an offset. Scale a difference, or convert to K first.");
             return value( get() * static_cast<value_type>(v) );
         }
 
         value & operator*=(const value_type & v) noexcept(noexcept(value_type{get()*v}))
         {
+            static_assert(!detail::is_translated<Units>::value,
+                "Cannot scale a temperature with an offset. Scale a difference, or convert to K first.");
             m_rep *= v;
             return *this;
         }
@@ -188,17 +245,23 @@ namespace units
         constexpr value< Value, compose<Units, pow<OtherUnits, -1> > >
             operator/(const value<OtherValue, OtherUnits> & other) const noexcept(noexcept(value_type{get()/other.get()}))
         {
+            static_assert(!detail::is_translated<Units>::value && !detail::is_translated<OtherUnits>::value,
+                "Cannot divide a temperature with an offset. Convert it to K first.");
             return value<Value, compose<Units, pow<OtherUnits, -1> > >( get() / other.get() );
         }
 
         template<typename S> requires std::is_arithmetic_v<S>
         constexpr value operator/(const S & v) const noexcept
         {
+            static_assert(!detail::is_translated<Units>::value,
+                "Cannot scale a temperature with an offset. Scale a difference, or convert to K first.");
             return value( get() / static_cast<value_type>(v) );
         }
 
         value & operator/=(const value_type & v) noexcept(noexcept(value_type{get()/v}))
         {
+            static_assert(!detail::is_translated<Units>::value,
+                "Cannot scale a temperature with an offset. Scale a difference, or convert to K first.");
             m_rep /= v;
             return *this;
         }
@@ -373,10 +436,16 @@ namespace units
         {
             // The default implementation assumes that the two quantities are in compatible
             // units up to some scaling factor.  Find the scaling factor and apply it.
+            // The factor is a constant expression, computed once in long double, so a conversion
+            // is one multiply at run time, rounded once. (It was one multiply and one divide for
+            // each level of the unit chain, all at run time, each rounded in the value type.)
+            static constexpr long double factor =
+                scaling_factor<T2>::template fn<long double>() / scaling_factor<T1>::template fn<long double>();
+
             template<typename V>
             static constexpr V fn(const V & v) noexcept(noexcept(V{v}))
             {
-                return v * scaling_factor<T2>::template fn<V>() / scaling_factor<T1>::template fn<V>();
+                return v * static_cast<V>(factor);
             }
         };
 
@@ -432,8 +501,9 @@ namespace units
         };
 
 
-        // Convert from a scaled unit
-        template<typename T, typename U, int Num, int Den>
+        // Convert from a scaled unit. Only for a chain with an offset: the offset must be applied
+        // at its own level. A chain without an offset uses the single factor in convert3.
+        template<typename T, typename U, int Num, int Den> requires is_translated<T>::value
         struct convert2<scale<T, Num, Den>, U>
         {
             template<typename V>
@@ -444,8 +514,8 @@ namespace units
         };
 
 
-        // Convert to a scaled unit
-        template<typename T, typename U, int Num, int Den>
+        // Convert to a scaled unit. Only for a chain with an offset (see above).
+        template<typename T, typename U, int Num, int Den> requires is_translated<U>::value
         struct convert3<T, scale<U, Num, Den> >
         {
             template<typename V>
@@ -508,6 +578,10 @@ namespace units
             static constexpr int den = result::den;
         };
 
+
+        // count_terms looks through a difference.
+        template<typename Term, typename Unit>
+        struct count_terms<Term, delta_unit<Unit> > : count_terms<Term, Unit> {};
 
         // count_terms ignores translation.
         template<typename Term, typename Unit, int N, int D>
@@ -572,6 +646,9 @@ namespace units
         };
 
 
+        template<typename Unit, typename T1, typename T2>
+        struct check_terms_equal<delta_unit<Unit>, T1, T2 > : check_terms_equal<Unit, T1, T2> {};
+
         template<typename Unit, int N, int D, typename T1, typename T2>
         struct check_terms_equal<translate<Unit,N,D>, T1, T2 >
         {
@@ -602,12 +679,35 @@ namespace units
         // A functor that raises a value to the power Num/Den.
         // The template is specialised for efficiency
         // so that we don't always have to call the std::pow function.
+        template<typename T> constexpr T constexpr_sqrt(T x) noexcept
+        {
+            if (!(x > T(0))) return T(0);
+            T r = x > T(1) ? x : T(1);
+            for (int i = 0; i < 200; ++i)
+            {
+                const T n = (r + x / r) / T(2);
+                if (n == r) break;
+                r = n;
+            }
+            return r;
+        }
+
         template<int Num, int Den, int Div, int Mod>
         struct fixed_power
         {
-            template<typename T> static T pow(const T & t) noexcept(false)
+            // Half powers are constexpr, so the conversion factor of a unit like pow<m2, 1, 2>
+            // is still a constant expression. Other fractional powers use std::pow.
+            template<typename T> static constexpr T pow(const T & t) noexcept(false)
             {
-                return std::pow(t, static_cast<T>(Num)/static_cast<T>(Den));
+                if constexpr (Den == 2)
+                {
+                    const T root = constexpr_sqrt(t);
+                    T r = T(1);
+                    for (int i = 0; i < (Num < 0 ? -Num : Num); ++i) r *= root;
+                    return Num < 0 ? T(1) / r : r;
+                }
+                else
+                    return std::pow(t, static_cast<T>(Num)/static_cast<T>(Den));
             }
         };
 
@@ -645,7 +745,7 @@ namespace units
         template<int N, int D>
         struct fixed_power<N, D, 4, 0>
         {
-            template<typename T> static constexpr const T & pow(const T & t) noexcept(noexcept(T{t*t}))
+            template<typename T> static constexpr T pow(const T & t) noexcept(noexcept(T{t*t}))
             {
                 T u = t*t;
                 return u*u;
@@ -732,6 +832,9 @@ namespace units
             }
         };
 
+
+        template<typename U>
+        struct scaling_factor< delta_unit<U> > : scaling_factor<U> {};
 
         template<typename U, int N, int D>
         struct scaling_factor< translate<U, N, D> >
@@ -837,6 +940,18 @@ namespace units
         };
 
 
+        template<typename Unit>
+        struct output_unit2< delta_unit<Unit> >
+        {
+            template<typename Stream>
+            static void fn(Stream &os)
+            {
+                output_unit<Unit>::fn(os);
+                os << " (difference)";
+            }
+        };
+
+
         template<typename Unit, int Num, int Den>
         struct output_unit2< scale<Unit,Num,Den > >
         {
@@ -893,8 +1008,11 @@ namespace units
     namespace units
     {
         // SI derived units:
-        typedef compose<m, pow<m, -1> > rad;
-        typedef compose<pow<m,2>, pow<m,-2> > sr;
+        // Angle is a base dimension, so an angle never converts to or from a plain number, a ratio,
+        // or a frequency. A formula that uses an angle as a length ratio (arc length s = theta*r,
+        // tip speed v = omega*r, power P = torque*omega) must say so with per_rad.
+        struct rad;
+        typedef pow<rad, 2> sr;
         typedef pow<s,-1> Hz;
         typedef compose<m, compose<kg, pow<s,-2> > > N;
         typedef compose<N, pow<m,-2> > Pa;
@@ -980,14 +1098,17 @@ namespace units
     namespace units
     {
         // Non-SI mass
-        typedef scale<kg, 22046223, 10000000> lb;
+        typedef scale<kg, 100000000, 45359237> lb;     // 1 lb = 0.45359237 kg exactly
         typedef scale<lb, 16> oz;
         typedef scale<kg, 1, 1000> tonne;
+
+        // Non-SI force: pound-force = 1 lb * standard gravity (9.80665 m/s^2 exactly)
+        typedef compose<lb, scale<compose<m, pow<s, -2> >, 100000, 980665> > pound_force;
 
         // Non-SI temperature
         typedef translate<K, -27315, 100> Celsius;
         typedef translate<scale<Celsius, 9, 5>, 32> Fahrenheit;
-        typedef translate<Fahrenheit, -45967, 100> Rankine;
+        typedef translate<Fahrenheit, 45967, 100> Rankine;     // 0 R = -459.67 F
 
         // Non-SI time
         typedef scale<s, 1, 60> minute;
@@ -1021,7 +1142,7 @@ namespace units
         typedef scale<liter, 10> dl;
         typedef scale<liter, 100> cl;
         typedef pow<m,3> m3;
-        typedef scale<liter, 1000, 3785> gallon;
+        typedef scale<cuin, 1, 231> gallon;            // US gallon = 231 in^3 exactly
 
         // Non-SI velocity
         typedef compose<mile, pow<hour,-1> > mph;
@@ -1039,15 +1160,16 @@ namespace units
 
         // Pressure
         typedef scale<Pa, 1, 1000> kPa;
-        typedef scale<kPa, 1450377, 10000000> psi;
+        typedef compose<pound_force, pow<inch, -2> > psi;
         typedef scale<kPa, 10> millibar;
         typedef scale<kPa, 10> hPa;
         typedef scale<hPa, 100000, 3386389> inHg;
-        typedef scale<Pa, 1000, 133322> Torr;
+        typedef scale<Pa, 760, 101325> Torr;           // 1 atm = 760 Torr = 101325 Pa exactly
         typedef scale<Torr, 1> mmHg;
 
         // Other
-        typedef scale<Hz, 60> rpm;
+        typedef scale<degree, 1, 360> rev;     // one revolution = 360 degrees = 2*pi rad
+        typedef compose<rev, pow<minute, -1> > rpm;
         typedef scale<unit, 100> percent;
         typedef scale<unit, 1, 12> dozen;
         typedef scale<unit, 1, 13> bakers_dozen;
@@ -1069,10 +1191,11 @@ namespace units
         typedef compose<lb, pow<gallon, -1> > lbpgal;
 
         //power
-        typedef scale<W, 10, 7457> hp;
+        typedef scale<compose<compose<foot, pound_force>, pow<s, -1> >, 1, 550> hp;   // 550 ft*lbf/s
     }
 
     UNIT_DISPLAY_NAME( units::lb,           "lb" )
+    UNIT_DISPLAY_NAME( units::pound_force,  "lbf" )
     UNIT_DISPLAY_NAME( units::oz,           "oz" )
     UNIT_DISPLAY_NAME( units::tonne,        "tonnes" )
     UNIT_DISPLAY_NAME( units::Celsius,      "'C" )
@@ -1116,6 +1239,7 @@ namespace units
     UNIT_DISPLAY_NAME( units::mmHg,         "mmHg" )
     UNIT_DISPLAY_NAME( units::percent,      "%" )
     UNIT_DISPLAY_NAME( units::rpm,          "rpm" )
+    UNIT_DISPLAY_NAME( units::rev,          "rev" )
     UNIT_DISPLAY_NAME( units::dozen,        "dozen" )
     UNIT_DISPLAY_NAME( units::bakers_dozen, "bakers dozen" )
     UNIT_DISPLAY_NAME( units::ms2,          "m/s2" )
@@ -1176,6 +1300,7 @@ namespace units
 
         // Non-SI
         typedef value<double, units::lb> lb;
+        typedef value<double, units::pound_force> pound_force;
         typedef value<double, units::oz> oz;
         typedef value<double, units::tonne> tonne;
 
@@ -1234,6 +1359,7 @@ namespace units
 
         typedef value<double, units::percent> percent;
         typedef value<double, units::rpm> rpm;
+        typedef value<double, units::rev> rev;
         typedef value<double, units::dozen> dozen;
         typedef value<double, units::bakers_dozen> bakers_dozen;
         typedef value<double, units::ms2> ms2;
@@ -1300,6 +1426,7 @@ namespace units
 
 		// Non-SI
 		typedef value<float, units::lb> lb;
+		typedef value<float, units::pound_force> pound_force;
 		typedef value<float, units::oz> oz;
 		typedef value<float, units::tonne> tonne;
 
@@ -1358,6 +1485,7 @@ namespace units
 
 		typedef value<float, units::percent> percent;
 		typedef value<float, units::rpm> rpm;
+		typedef value<float, units::rev> rev;
 		typedef value<float, units::dozen> dozen;
 		typedef value<float, units::bakers_dozen> bakers_dozen;
 		typedef value<float, units::ms2> ms2;
@@ -1410,6 +1538,16 @@ namespace units
         constexpr value<double, units::m> lightyear (9.4605284e15);
         constexpr value<double, compose<units::m, pow<units::s,-2> > > g ( 9.80665 );
     }
+
+
+    // Remove one radian (per_rad) or one revolution (per_rev) from a unit, on purpose.
+    //   tip speed:   mscf v = omega * r * per_rad<float>;            (rad/s * m -> m/s)
+    //   power:       Wf   P = torque * omega * per_rad<float>;       (N*m * rad/s -> W)
+    //   frequency:   Hzf  f = omega * per_rev<float>;                (rad/s -> 1/s, 2*pi rad/s = 1 Hz)
+    // Use per_rev, not per_rad, for a frequency: omega * per_rad gives radians per second as Hz,
+    // which is wrong by 2*pi.
+    template<typename Value> inline constexpr value<Value, pow<units::rad, -1> > per_rad{ Value(1) };
+    template<typename Value> inline constexpr value<Value, pow<units::rev, -1> > per_rev{ Value(1) };
 
 
     // Trigonometry
